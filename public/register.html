@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Register - The Retro Herald</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <!-- Newspaper Masthead -->
+    <header class="masthead">
+        <div class="masthead-top">
+            <span class="date" id="currentDate"></span>
+        </div>
+        <h1 class="newspaper-title">THE RETRO HERALD</h1>
+        <div class="masthead-tagline">
+            New Subscriber Registration • Est. 2026
+        </div>
+        <div class="masthead-border"></div>
+    </header>
+    
+    <!-- Register Form -->
+    <main class="auth-container">
+        <div class="auth-box">
+            <h2 class="auth-title">BECOME A SUBSCRIBER</h2>
+            
+            <div class="auth-message">
+                Create your account to access our daily editions
+            </div>
+
+            <form id="registerForm" class="auth-form">
+                <div class="form-group">
+                    <label for="username">CHOOSE USERNAME:</label>
+                    <input 
+                        type="text" 
+                        id="username" 
+                        name="username" 
+                        class="input-vintage" 
+                        required
+                        minlength="3"
+                        autocomplete="username"
+                    >
+                </div>
+
+                <div class="form-group">
+                    <label for="password">CHOOSE PASSWORD:</label>
+                    <input 
+                        type="password" 
+                        id="password" 
+                        name="password" 
+                        class="input-vintage" 
+                        required
+                        minlength="4"
+                        autocomplete="new-password"
+                    >
+                </div>
+
+                <div class="form-group">
+                    <label for="confirmPassword">CONFIRM PASSWORD:</label>
+                    <input 
+                        type="password" 
+                        id="confirmPassword" 
+                        name="confirmPassword" 
+                        class="input-vintage" 
+                        required
+                        minlength="4"
+                        autocomplete="new-password"
+                    >
+                </div>
+
+                <div class="error-message" id="errorMessage"></div>
+                <div class="success-message" id="successMessage"></div>
+
+                <button type="submit" class="btn-vintage btn-large">REGISTER</button>
+            </form>
+
+            <div class="auth-footer">
+                <p>Already have an account?</p>
+                <a href="login.html" class="link-vintage">LOGIN HERE</a>
+            </div>
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="footer">
+        <div class="footer-border"></div>
+        <p>© 2026 The Retro Herald • A Vintage News Experience</p>
+    </footer>
+
+    <script>
+        // Display current date
+        document.getElementById('currentDate').textContent = new Date().toLocaleDateString('en-US', {
+            weekday: 'long',
+            year: 'numeric',
+            month: 'long',
+            day: 'numeric'
+        });
+
+        // Handle register form submission
+        document.getElementById('registerForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            
+            const username = document.getElementById('username').value;
+            const password = document.getElementById('password').value;
+            const confirmPassword = document.getElementById('confirmPassword').value;
+            const errorMessage = document.getElementById('errorMessage');
+            const successMessage = document.getElementById('successMessage');
+
+            // Clear previous messages
+            errorMessage.textContent = '';
+            successMessage.textContent = '';
+
+            // Validate passwords match
+            if (password !== confirmPassword) {
+                errorMessage.textContent = 'Passwords do not match';
+                return;
+            }
+
+            try {
+                const response = await fetch('http://localhost:3000/api/register', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username, password })
+                });
+
+                const data = await response.json();
+
+                if (data.success) {
+                    successMessage.textContent = 'Registration successful! Redirecting to login...';
+                    
+                    // Redirect to login page after 2 seconds
+                    setTimeout(() => {
+                        window.location.href = 'login.html';
+                    }, 2000);
+                } else {
+                    errorMessage.textContent = data.error || 'Registration failed';
+                }
+            } catch (error) {
+                errorMessage.textContent = 'Connection error. Please try again.';
+                console.error('Registration error:', error);
+            }
+        });
+    </script>
+</body>
+</html>
