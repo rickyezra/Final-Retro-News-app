@@ -7,12 +7,19 @@
     "start": "node server.js",
     "dev": "node server.js"
   },
-  "keywords": ["news", "retro", "vintage"],
+  "keywords": [
+    "news",
+    "retro",
+    "vintage"
+  ],
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "express": "^4.18.2",
+    "axios": "^1.6.0",
+    "bcryptjs": "^3.0.3",
     "cors": "^2.8.5",
-    "axios": "^1.6.0"
+    "dotenv": "^17.2.3",
+    "express": "^4.18.2",
+    "mongoose": "^9.1.5"
   }
 }

@@ -2,21 +2,116 @@ const express = require('express');
 const cors = require('cors');
 const axios = require('axios');
 const path = require('path');
+const mongoose = require('mongoose');
+require('dotenv').config();
+
+const User = require('./models/User');
 
 const app = express();
-const PORT = 3000;
+const PORT = process.env.PORT || 3000;
+
+// In-memory fallback users are used when MongoDB is unavailable.
+const DEMO_USERNAME = 'demo';
+const DEMO_PASSWORD = 'demo123';
+const fallbackUsers = new Map([[DEMO_USERNAME, DEMO_PASSWORD]]);
+const MONGO_RETRY_MS = 10000;
+let useFallbackAuth = false;
+let mongoRetryTimer = null;
+
+function normalizeUsername(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function isMongoReady() {
+  return !useFallbackAuth && mongoose.connection.readyState === 1;
+}
+
+async function ensureDemoUser() {
+  if (!isMongoReady()) {
+    return;
+  }
+
+  try {
+    const demoUser = await User.findOne({ username: DEMO_USERNAME });
+    if (!demoUser) {
+      const user = new User({ username: DEMO_USERNAME, password: DEMO_PASSWORD });
+      await user.save();
+      console.log('✅ Demo user created in MongoDB');
+    }
+  } catch (error) {
+    console.error('Demo user setup error:', error.message);
+  }
+}
+
+async function syncFallbackUsersToMongo() {
+  if (!isMongoReady() || fallbackUsers.size === 0) {
+    return;
+  }
+
+  for (const [username, password] of fallbackUsers.entries()) {
+    try {
+      const existingUser = await User.findOne({ username });
+      if (!existingUser) {
+        const user = new User({ username, password });
+        await user.save();
+        console.log('✅ Synced fallback user to MongoDB:', username);
+      }
+    } catch (error) {
+      console.error(`Fallback sync error for ${username}:`, error.message);
+    }
+  }
+}
+
+async function connectToMongo() {
+  if (mongoose.connection.readyState === 1 || mongoose.connection.readyState === 2) {
+    return;
+  }
+
+  if (!process.env.MONGODB_URI) {
+    useFallbackAuth = true;
+    console.warn('⚠️ MONGODB_URI not set. Using in-memory authentication fallback.');
+    return;
+  }
+
+  try {
+    await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
+    useFallbackAuth = false;
+    console.log('✅ MongoDB Connected');
+    await ensureDemoUser();
+    await syncFallbackUsersToMongo();
+  } catch (err) {
+    useFallbackAuth = true;
+    console.error('❌ MongoDB Connection Error:', err.message);
+    console.warn('⚠️ Using in-memory authentication fallback.');
+  }
+}
+
+function startMongoReconnectLoop() {
+  if (mongoRetryTimer || !process.env.MONGODB_URI) {
+    return;
+  }
+
+  mongoRetryTimer = setInterval(() => {
+    if (!isMongoReady()) {
+      connectToMongo();
+    }
+  }, MONGO_RETRY_MS);
+}
+
+mongoose.connection.on('disconnected', () => {
+  useFallbackAuth = true;
+  console.warn('⚠️ MongoDB disconnected. Using in-memory authentication fallback.');
+});
+
+connectToMongo();
+startMongoReconnectLoop();
 
 // Middleware
 app.use(cors());
 app.use(express.json());
 app.use(express.static('public'));
 
-// In-memory user storage (simple authentication)
-const users = [
-  { username: 'demo', password: 'demo123' } // Pre-seeded demo user
-];
-
-// In-memory session storage
+// In-memory session storage (for simplicity - in production use Redis or JWT)
 const sessions = new Map();
 
 // Generate simple session token
@@ -29,42 +124,84 @@ function generateToken() {
 // ============================================
 
 // Register endpoint
-app.post('/api/register', (req, res) => {
-  const { username, password } = req.body;
+app.post('/api/register', async (req, res) => {
+  try {
+    const username = normalizeUsername(req.body?.username);
+    const password = String(req.body?.password || '');
 
-  if (!username || !password) {
-    return res.status(400).json({ error: 'Username and password required' });
+    if (!username || !password) {
+      return res.status(400).json({ error: 'Username and password required' });
+    }
+
+    if (username.length < 3 || password.length < 4) {
+      return res.status(400).json({ error: 'Username must be 3+ chars and password 4+ chars' });
+    }
+
+    if (isMongoReady()) {
+      // Check if user already exists
+      const existingUser = await User.findOne({ username });
+      if (existingUser) {
+        return res.status(400).json({ error: 'Username already exists' });
+      }
+
+      // Create new user (password is hashed by User model pre-save hook)
+      const user = new User({ username, password });
+      await user.save();
+    } else {
+      if (fallbackUsers.has(username)) {
+        return res.status(400).json({ error: 'Username already exists' });
+      }
+
+      fallbackUsers.set(username, password);
+    }
+
+    console.log('✅ New user registered:', username);
+    res.json({ success: true, message: 'Registration successful' });
+  } catch (error) {
+    console.error('Registration error:', error);
+    res.status(500).json({ error: 'Registration failed' });
   }
-
-  // Check if user already exists
-  if (users.find(u => u.username === username)) {
-    return res.status(400).json({ error: 'Username already exists' });
-  }
-
-  // Add new user
-  users.push({ username, password });
-  console.log('New user registered:', username);
-
-  res.json({ success: true, message: 'Registration successful' });
 });
 
 // Login endpoint
-app.post('/api/login', (req, res) => {
-  const { username, password } = req.body;
+app.post('/api/login', async (req, res) => {
+  try {
+    const username = normalizeUsername(req.body?.username);
+    const password = String(req.body?.password || '');
 
-  const user = users.find(u => u.username === username && u.password === password);
+    if (!username || !password) {
+      return res.status(400).json({ error: 'Username and password required' });
+    }
 
-  if (!user) {
-    return res.status(401).json({ error: 'Invalid credentials' });
+    if (isMongoReady()) {
+      // Find user in database
+      const user = await User.findOne({ username });
+      if (!user) {
+        return res.status(401).json({ error: 'Invalid credentials' });
+      }
+
+      // Check password
+      const isPasswordValid = await user.comparePassword(password);
+      if (!isPasswordValid) {
+        return res.status(401).json({ error: 'Invalid credentials' });
+      }
+    } else {
+      const savedPassword = fallbackUsers.get(username);
+      if (!savedPassword || savedPassword !== password) {
+        return res.status(401).json({ error: 'Invalid credentials' });
+      }
+    }
+
+    // Create session
+    const token = generateToken();
+    sessions.set(token, username);
+
+    console.log('✅ User logged in:', username);
+    res.json({ success: true, token, username });
+  } catch (error) {
+    console.error('Login error:', error);
+    res.status(500).json({ error: 'Login failed' });
   }
-
-  // Create session
-  const token = generateToken();
-  sessions.set(token, username);
-
-  console.log('User logged in:', username);
-
-  res.json({ success: true, token, username });
 });
 
 // Logout endpoint
@@ -90,9 +227,8 @@ app.post('/api/verify', (req, res) => {
 // NEWS API ENDPOINTS
 // ============================================
 
-// NewsAPI.org free tier key - you can replace with your own
-// This is a demo key, get yours at https://newsapi.org/
-const NEWS_API_KEY = '2b51bb7b0a034f40a1059b81fc99bee0'; // Replace with actual key or use demo
+// NewsAPI.org free tier key from environment variable
+const NEWS_API_KEY = process.env.NEWS_API_KEY || 'YOUR_API_KEY_HERE';
 
 // Fetch news by category
 app.get('/api/news/:category', async (req, res) => {
@@ -256,10 +392,11 @@ app.listen(PORT, () => {
   console.log('===========================================');
   console.log(`🌐 Open: http://localhost:${PORT}`);
   console.log(`📡 API: http://localhost:${PORT}/api`);
+  console.log(`🗄️  Database: MongoDB (${mongoose.connection.readyState === 1 ? 'Connected' : 'Connecting...'})`);
   console.log('');
-  console.log('Demo Account:');
-  console.log('  Username: demo');
-  console.log('  Password: demo123');
+  console.log(`Authentication: ${isMongoReady() ? 'MongoDB-backed' : 'In-memory fallback mode'}`);
+  console.log(`Demo account: ${DEMO_USERNAME} / ${DEMO_PASSWORD}`);
+  console.log('Register new users at /register.html');
   console.log('');
   console.log('Note: Using mock news data for demo.');
   console.log('Get free API key at https://newsapi.org/');

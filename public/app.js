@@ -80,7 +80,7 @@ function checkAuth() {
 
 async function verifyToken(token) {
     try {
-        const response = await fetch('http://localhost:3000/api/verify', {
+        const response = await fetch('/api/verify', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ token })
@@ -102,7 +102,7 @@ async function verifyToken(token) {
 async function logout() {
     try {
         // Call logout endpoint
-        await fetch('http://localhost:3000/api/logout', {
+        await fetch('/api/logout', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ token: currentToken })
@@ -255,7 +255,7 @@ async function loadNews(category) {
     showLoading();
 
     try {
-        const response = await fetch(`http://localhost:3000/api/news/${category}`);
+        const response = await fetch(`/api/news/${category}`);
         const data = await response.json();
 
         if (data.articles && data.articles.length > 0) {
